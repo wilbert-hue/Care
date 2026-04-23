@@ -12,7 +12,17 @@ import {
   ResponsiveContainer
 } from 'recharts'
 import { CHART_THEME, getChartColor, CHART_COLORS } from '@/lib/chart-theme'
-import { filterData, prepareGroupedBarData, prepareIntelligentMultiLevelData, getUniqueGeographies, getUniqueSegments, getGeographyProportions } from '@/lib/data-processor'
+import {
+  filterData,
+  prepareGroupedBarData,
+  prepareIntelligentMultiLevelData,
+  getUniqueGeographies,
+  getUniqueSegments,
+  getGeographyProportions,
+  resolveDefaultAggregationLevel,
+  isProductFormatParentOnlySelection,
+  getSelectedSegmentNamesForType,
+} from '@/lib/data-processor'
 import { useDashboardStore } from '@/lib/store'
 import type { DataRecord } from '@/lib/types'
 
@@ -39,21 +49,52 @@ export function GroupedBarChart({ title, height = 400 }: GroupedBarChartProps) {
     const segmentsFromSameType = advancedSegments.filter(
       (seg: any) => seg.type === filters.segmentType
     )
-    const hasUserSelectedSegments = segmentsFromSameType.length > 0
+    // Match filterData: advanced multi-select OR primary segment list from Step 2
+    const hasUserSelectedSegments =
+      segmentsFromSameType.length > 0 || (filters.segments && filters.segments.length > 0)
+
+    const selectedNames = getSelectedSegmentNamesForType(filters)
+    const currentSegmentHierarchy = data.dimensions.segments[filters.segmentType]?.hierarchy
+    const productFormatParentBarMode = isProductFormatParentOnlySelection(
+      filters.segmentType,
+      selectedNames,
+      currentSegmentHierarchy
+    )
+
+    const isRegionalSegmentType =
+      filters.segmentType === 'By Region' ||
+      filters.segmentType === 'By State' ||
+      filters.segmentType === 'By Country'
 
     // Determine effective aggregation level for BOTH filtering and chart preparation
     // When user selects a parent segment (like "Parenteral"), we want to show its children
     // (Intravenous, Intramuscular, Subcutaneous) as separate bars, NOT aggregate them
     let effectiveAggregationLevel: number | null = filters.aggregationLevel ?? null
 
-    // CRITICAL: When user has explicitly selected segments, ALWAYS use null
-    // This prevents any Level 2 aggregation and shows individual sub-segments
     if (hasUserSelectedSegments) {
-      // User selected segments - show individual records (children of selected parents)
-      effectiveAggregationLevel = null
+      if (productFormatParentBarMode) {
+        // Toothpaste / Mouthwash only → grouped bars = one per family
+        effectiveAggregationLevel = 2
+      } else {
+        // User selected segments (e.g. leaf formats) — show one bar per selected sub-segment
+        effectiveAggregationLevel = null
+      }
     } else if (effectiveAggregationLevel === null) {
-      // No segments selected - use Level 2 to show parent segments aggregated
       effectiveAggregationLevel = 2
+    }
+
+    // Nested segment trees may only have leaf-level rows (e.g. level 3) — align with filterData
+    if (
+      !isRegionalSegmentType &&
+      !productFormatParentBarMode &&
+      effectiveAggregationLevel !== null &&
+      effectiveAggregationLevel >= 2
+    ) {
+      effectiveAggregationLevel = resolveDefaultAggregationLevel(
+        dataset,
+        filters.segmentType,
+        effectiveAggregationLevel
+      )
     }
 
     console.log('📊 Chart Data Debug:', {
@@ -132,9 +173,16 @@ export function GroupedBarChart({ title, height = 400 }: GroupedBarChartProps) {
     // Prepare chart data
     // Use prepareGroupedBarData when we have an effective aggregation level (handles Level 2 aggregation)
     // This ensures parent segments are shown instead of sub-segments when no segment is selected
-    const prepared = effectiveAggregationLevel !== null
-      ? prepareGroupedBarData(filtered, modifiedFilters, byRegionRecords, geographyCountries)
-      : prepareIntelligentMultiLevelData(filtered, modifiedFilters, byRegionRecords, geographyCountries)
+    const prepared =
+      effectiveAggregationLevel !== null
+        ? prepareGroupedBarData(
+            filtered,
+            modifiedFilters,
+            byRegionRecords,
+            geographyCountries,
+            data.dimensions.segments[filters.segmentType]?.hierarchy
+          )
+        : prepareIntelligentMultiLevelData(filtered, modifiedFilters, byRegionRecords, geographyCountries)
 
     // Extract all keys from prepared data
     const allPreparedKeys = new Set<string>()

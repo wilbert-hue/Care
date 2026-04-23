@@ -4,6 +4,7 @@
  */
 
 import type { ComparisonData, DataRecord, Metadata, GeographyDimension, SegmentDimension, SegmentHierarchy } from './types'
+import { orderGeographyDimension } from './geography-hierarchy'
 import fs from 'fs/promises'
 import path from 'path'
 
@@ -1359,13 +1360,13 @@ export async function processJsonDataAsync(
       return geographiesWithData.has(g)
     })
 
-    // Build geography dimension with full hierarchy
-    const geographyDimension: GeographyDimension = {
+    // Build geography dimension with full hierarchy, then order regions/children to match canonical tree
+    const geographyDimension: GeographyDimension = orderGeographyDimension({
       global: filteredGeographies.filter(g => !regionGeographies.includes(g) && !allCountries.includes(g)),
       regions: regionGeographies,
       countries: regionToCountries,
       all_geographies: filteredGeographies
-    }
+    })
 
     console.log(`Geography dimension built with ${geographies.length} geographies:`, geographies)
     console.log(`Regions:`, regionGeographies)
@@ -1472,7 +1473,7 @@ export async function processJsonDataAsync(
     
     // Build metadata
     const metadata: Metadata = {
-      market_name: 'Normothermic Machine Perfusion Market',
+      market_name: 'Oral Care Toothpaste and Mouthwash Market',
       market_type: 'Market Analysis',
       industry: 'Healthcare & Pharmaceuticals',
       years: allYears,

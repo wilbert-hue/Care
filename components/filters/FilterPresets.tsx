@@ -7,7 +7,8 @@ import { FilterState } from '@/lib/types'
 import { 
   createTopMarketFilters, 
   createGrowthLeadersFilters, 
-  createEmergingMarketsFilters 
+  createEmergingMarketsFilters,
+  getFirstSegmentType
 } from '@/lib/preset-utils'
 
 interface FilterPreset {
@@ -31,10 +32,23 @@ export function FilterPresets() {
 
   // Dynamically compute default presets based on actual data
   const defaultPresets = useMemo<FilterPreset[]>(() => {
+    if (!data) return []
     // Create dynamic filters based on data
     const topMarketFilters = createTopMarketFilters(data)
     const growthLeadersFilters = createGrowthLeadersFilters(data)
     const emergingMarketsFilters = createEmergingMarketsFilters(data)
+    const m = data.metadata
+    const yStart = m.historical_years?.[0] ?? m.start_year ?? 2021
+    const yEnd = Math.min((m.base_year ?? 2026) + 4, m.forecast_year ?? 2033)
+    const fullComparisonFilters: Partial<FilterState> = {
+      viewMode: 'matrix',
+      yearRange: [yStart, Math.max(yStart, yEnd)],
+      dataType: 'value',
+      segmentType: getFirstSegmentType(data) || 'By Product Format',
+      geographies: data.dimensions.geographies.all_geographies?.filter((g) => g !== 'Global') ?? [],
+      segments: [],
+      aggregationLevel: null,
+    }
 
     return [
   {
@@ -63,11 +77,7 @@ export function FilterPresets() {
     name: 'Full Comparison',
     description: 'All regions and segments matrix view',
     icon: <BarChart3 className="h-4 w-4" />,
-    filters: {
-      viewMode: 'matrix',
-      yearRange: [2023, 2027],
-      dataType: 'value',
-    }
+    filters: fullComparisonFilters
   },
 ]
   }, [data])
@@ -80,15 +90,20 @@ export function FilterPresets() {
     // Presets use the segments array, not advancedSegments
     ;(newFilters as any).advancedSegments = []
 
-    // If preset doesn't specify certain filters, keep current ones
-    if (!newFilters.geographies && filters.geographies.length > 0) {
+    // Only inherit current geographies/segments when the preset omits them (undefined).
+    // Empty arrays are intentional: e.g. Full Comparison clears segment filters to show all series;
+    // merging when length === 0 used to restore stale segments and broke quick filters.
+    if (newFilters.geographies === undefined && filters.geographies.length > 0) {
       newFilters.geographies = filters.geographies
     }
-    if (!newFilters.segments && filters.segments.length > 0) {
+    if (newFilters.segments === undefined && filters.segments.length > 0) {
       newFilters.segments = filters.segments
     }
     if (!newFilters.segmentType && filters.segmentType) {
       newFilters.segmentType = filters.segmentType
+    }
+    if (newFilters.aggregationLevel === undefined) {
+      newFilters.aggregationLevel = null
     }
 
     updateFilters(newFilters as FilterState)

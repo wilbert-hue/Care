@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useDashboardStore } from '@/lib/store'
+import { getGeographyDisplayLabel } from '@/lib/geography-hierarchy'
 import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 
 export function GeographyMultiSelect() {
@@ -99,7 +100,7 @@ export function GeographyMultiSelect() {
         onChange={() => handleToggle(geography)}
         className="mr-2 h-4 w-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
       />
-      <span className="text-sm text-black flex-1">{geography}</span>
+      <span className="text-sm text-black flex-1">{getGeographyDisplayLabel(geography)}</span>
       {filters.geographies.includes(geography) && (
         <Check className="h-3.5 w-3.5 text-blue-600 flex-shrink-0" />
       )}

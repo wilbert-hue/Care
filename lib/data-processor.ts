@@ -1,4 +1,46 @@
 import type { DataRecord, FilterState, ChartDataPoint, HeatmapCell, ComparisonTableRow } from './types'
+import { DEFAULT_REGION_TO_COUNTRIES, MAIN_REGIONS_FOR_CHARTS } from './geography-hierarchy'
+
+/** Read a year from time_series whether keys were serialized as numbers or strings. */
+export function timeSeriesAt(
+  timeSeries: Record<number, number> | undefined,
+  year: number
+): number {
+  if (!timeSeries) return 0
+  const n = timeSeries[year as keyof typeof timeSeries] as number | undefined
+  if (n != null && Number.isFinite(n)) return n
+  const s = (timeSeries as Record<string, number>)[String(year)]
+  return s != null && Number.isFinite(s) ? s : 0
+}
+
+/** All selected segment names for the current segment type (UI chips + store lists). */
+export function getSelectedSegmentNamesForType(
+  filters: FilterState & { advancedSegments?: any[] }
+): string[] {
+  const adv = (filters.advancedSegments || [])
+    .filter((s: any) => s.type === filters.segmentType)
+    .map((s: any) => s.segment)
+  const fromList = filters.segments && filters.segments.length > 0 ? filters.segments : []
+  return Array.from(new Set([...adv, ...fromList]))
+}
+
+/**
+ * True when user only picked top-level "By Product Format" families (e.g. Toothpaste, Mouthwash)
+ * that have children in the dimension hierarchy — we roll up all leaf values to those two bars.
+ */
+export function isProductFormatParentOnlySelection(
+  segmentType: string,
+  selectedNames: string[],
+  hierarchy: Record<string, string[]> | undefined
+): boolean {
+  if (segmentType !== 'By Product Format' || !hierarchy || selectedNames.length === 0) {
+    return false
+  }
+  return selectedNames.every((name) => {
+    const children = hierarchy[name]
+    return Array.isArray(children) && children.length > 0
+  })
+}
 
 /**
  * Calculate proportional distribution shares for geographies based on "By Region" data.
@@ -27,7 +69,7 @@ export function getGeographyProportions(
   // Prefer aggregated records over leaf records to avoid double-counting
   const geoValues = new Map<string, number>()
   byRegionRecords.forEach(record => {
-    const value = record.time_series[year] || 0
+    const value = timeSeriesAt(record.time_series, year)
     if (value > 0) {
       if (record.is_aggregated) {
         geoValues.set(record.geography, value)
@@ -140,6 +182,24 @@ export function determineAggregationLevel(
 }
 
 /**
+ * For nested segment hierarchies (e.g. By Product Format), JSON often has only **leaf** rows
+ * (aggregation_level 3) and no level-2 parent series. The UI defaults to level 2; this bumps
+ * to the shallowest level that actually exists for the segment type so bars/lines are not empty.
+ */
+export function resolveDefaultAggregationLevel(
+  data: DataRecord[],
+  segmentType: string,
+  startLevel: number
+): number {
+  for (let L = startLevel; L <= 6; L++) {
+    if (data.some((r) => r.segment_type === segmentType && r.aggregation_level === L)) {
+      return L
+    }
+  }
+  return startLevel
+}
+
+/**
  * Filter data records based on current filter state
  * Now with automatic aggregation level detection
  */
@@ -158,6 +218,15 @@ export function filterData(
   const isRegionalSegmentType = filters.segmentType === 'By Region' ||
                                  filters.segmentType === 'By State' ||
                                  filters.segmentType === 'By Country'
+
+  const selectedSegmentsForLevel = filters.segments || []
+  const advancedForSameType = (filters.advancedSegments || []).filter(
+    (seg: any) => seg.type === filters.segmentType
+  )
+  // Any selected segments for the active type → use drill-down (null) even if a chart sent level 2
+  if (!isRegionalSegmentType && (advancedForSameType.length > 0 || selectedSegmentsForLevel.length > 0)) {
+    effectiveAggregationLevel = null
+  }
 
   // If aggregationLevel is explicitly set to null or undefined, use automatic detection
   if (effectiveAggregationLevel === null || effectiveAggregationLevel === undefined) {
@@ -192,6 +261,15 @@ export function filterData(
       effectiveAggregationLevel = 2
       console.log('🔍 filterData: No segments selected for segment type', filters.segmentType, ', defaulting to aggregation_level 2 (Level 1 segments)')
     }
+  }
+
+  // Nested hierarchies (e.g. oral care) may have no level-2 rows, only level-3 leaves — fall forward.
+  if (!isRegionalSegmentType && effectiveAggregationLevel !== null && effectiveAggregationLevel >= 2) {
+    effectiveAggregationLevel = resolveDefaultAggregationLevel(
+      data,
+      filters.segmentType,
+      effectiveAggregationLevel
+    )
   }
   
   console.log('🔍 filterData called with aggregationLevel:', filters.aggregationLevel, 'effectiveLevel:', effectiveAggregationLevel)
@@ -229,6 +307,13 @@ export function filterData(
     }
   }
 
+  // Only skip child rows in favor of a "parent" total when a real aggregated parent record exists
+  const aggregatedParentNamesForType = new Set(
+    data
+      .filter((r) => r.is_aggregated && r.segment_type === filters.segmentType)
+      .map((r) => r.segment)
+  )
+
   const filtered = data.filter((record) => {
     // 1. Geography filter - enhanced to handle parent-child relationships
     // In geography mode, when a parent geography is selected (e.g., "North America"),
@@ -255,11 +340,7 @@ export function filterData(
     if (!geoMatch) {
       // Use dynamic region-to-country mapping from data if available, with fallback
       const regionToCountriesMap: Record<string, string[]> = geographyCountries || {
-        'North America': ['U.S.', 'Canada'],
-        'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-        'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-        'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-        'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
+        ...DEFAULT_REGION_TO_COUNTRIES,
       }
 
       // If a region is selected and this record is a country in that region, include it
@@ -377,7 +458,13 @@ export function filterData(
         // Leaf record - include it unless its parent is already included as an aggregated record
         if (selectedLevel1Segments.length > 0) {
           if (isRegionalSegmentType) {
-            const regionalGeographies = ['North America', 'Europe', 'Asia Pacific', 'Latin America', 'Middle East & Africa', 'Middle East', 'Africa', 'ASEAN', 'SAARC Region', 'CIS Region', 'Global']
+            const regionalGeographies: string[] = [
+              ...MAIN_REGIONS_FOR_CHARTS,
+              'ASEAN',
+              'SAARC Region',
+              'CIS Region',
+              'Global',
+            ]
             const selectedAreGeographies = selectedLevel1Segments.some(seg => regionalGeographies.includes(seg))
             const selectedAreSegments = selectedLevel1Segments.some(seg => !regionalGeographies.includes(seg))
 
@@ -400,22 +487,22 @@ export function filterData(
             // Check if this leaf's parent is one of the explicitly selected segments
             // If so, the aggregated parent record is already included - skip the leaf to avoid double-counting
             const hierarchy = record.segment_hierarchy
-            const parentIsSelected = selectedLevel1Segments.some(selectedSeg =>
-              hierarchy.level_1 === selectedSeg
-            )
+            const l1 = hierarchy?.level_1
+            const parentIsSelected = selectedLevel1Segments.some((selectedSeg) => l1 === selectedSeg)
 
             if (parentIsSelected && !isExplicitlySelectedSegment) {
-              // Parent aggregated record is already included - exclude this leaf child
-              // BUT if this leaf IS the explicitly selected segment (flat segment with no children),
-              // include it because there's no separate aggregated parent record for flat segments
-              return false
+              // If there is no aggregated parent series in the dataset, keep leaves (e.g. nested product format: only leaves exist)
+              if (aggregatedParentNamesForType.has(l1 || '')) {
+                return false
+              }
             }
 
             // For other cases, check if this leaf belongs to any selected segment
-            const belongsToSelectedSegment = selectedLevel1Segments.some(selectedSeg =>
-              hierarchy.level_1 === selectedSeg ||
-              hierarchy.level_2 === selectedSeg ||
-              record.segment === selectedSeg
+            const belongsToSelectedSegment = selectedLevel1Segments.some(
+              (selectedSeg) =>
+                l1 === selectedSeg ||
+                hierarchy?.level_2 === selectedSeg ||
+                record.segment === selectedSeg
             )
 
             if (!belongsToSelectedSegment) {
@@ -701,39 +788,55 @@ export function prepareGroupedBarData(
   records: DataRecord[],
   filters: FilterState & { advancedSegments?: any[] },
   byRegionRecords?: DataRecord[],
-  geographyCountries?: Record<string, string[]>
+  geographyCountries?: Record<string, string[]>,
+  segmentHierarchy?: Record<string, string[]>
 ): ChartDataPoint[] {
   const { yearRange, viewMode, geographies, segments, aggregationLevel } = filters
   const [startYear, endYear] = yearRange
 
-  // Get selected segments for aggregation
-  const advancedSegments = filters.advancedSegments || []
-  const selectedSegmentNames = advancedSegments
-    .filter((seg: any) => seg.type === filters.segmentType)
-    .map((seg: any) => seg.segment)
+  const selectedSegmentNames = getSelectedSegmentNamesForType(filters)
+  const productFormatParentOnly = isProductFormatParentOnlySelection(
+    filters.segmentType,
+    selectedSegmentNames,
+    segmentHierarchy
+  )
 
   // Determine effective aggregation level (same logic as filterData)
   // This ensures chart data preparation uses the same level detection
   let effectiveAggregationLevel = aggregationLevel
 
-  // IMPORTANT: When user has EXPLICITLY selected segments (via Add Segment button),
-  // we should NOT apply automatic Level 2 aggregation - we want to show the sub-segments individually
+  const isRegionalSegTypePrepare =
+    filters.segmentType === 'By Region' ||
+    filters.segmentType === 'By State' ||
+    filters.segmentType === 'By Country'
+
+  // When user selected leaf sub-segments, we show one bar per leaf; for By Product Format
+  // (Toothpaste / Mouthwash only) we instead roll up to the two family totals.
   const hasUserSelectedSegments = selectedSegmentNames.length > 0
 
   if (effectiveAggregationLevel === null || effectiveAggregationLevel === undefined) {
-    const segmentsFromSameType = advancedSegments.filter(
-      (seg: any) => seg.type === filters.segmentType
-    )
-    const hasSegmentsForCurrentType = segmentsFromSameType.length > 0
+    const hasSegmentsForCurrentType = selectedSegmentNames.length > 0
 
     if (!hasSegmentsForCurrentType) {
-      // No segments selected for this segment type - default to Level 2 (show parent segments)
+      effectiveAggregationLevel = 2
+    } else if (productFormatParentOnly) {
       effectiveAggregationLevel = 2
     } else {
-      // User selected specific segments - don't force Level 2 aggregation
-      // This allows showing sub-segments when a parent is selected
       effectiveAggregationLevel = null
     }
+  }
+
+  if (
+    !isRegionalSegTypePrepare &&
+    !productFormatParentOnly &&
+    effectiveAggregationLevel !== null &&
+    effectiveAggregationLevel >= 2
+  ) {
+    effectiveAggregationLevel = resolveDefaultAggregationLevel(
+      records,
+      filters.segmentType,
+      effectiveAggregationLevel
+    )
   }
 
   // Generate year range
@@ -753,7 +856,7 @@ export function prepareGroupedBarData(
 
   // Check if user selected a parent segment (like "Parenteral")
   // If so, we need to aggregate all child records under that parent
-  const shouldAggregateBySelectedSegment = selectedSegmentNames.length > 0 && viewMode === 'segment-mode'
+  const shouldAggregateBySelectedSegment = selectedSegmentNames.length > 0 && viewMode === 'segment-mode' && !productFormatParentOnly
 
   // Determine if we need stacked bars
   const needsStacking = (viewMode === 'segment-mode' && geographies.length > 1) ||
@@ -782,6 +885,25 @@ export function prepareGroupedBarData(
         dataPoint[key] = value
       })
 
+      return dataPoint
+    }
+
+    // By Product Format: only Toothpaste / Mouthwash selected → one bar per family (sum of all formats)
+    if (productFormatParentOnly && viewMode === 'segment-mode') {
+      const aggregatedData: Record<string, number> = {}
+      records.forEach(record => {
+        const l1 = record.segment_hierarchy?.level_1
+        if (!l1 || !selectedSegmentNames.includes(l1)) {
+          return
+        }
+        if (!aggregatedData[l1]) {
+          aggregatedData[l1] = 0
+        }
+        aggregatedData[l1] += timeSeriesAt(record.time_series, year)
+      })
+      Object.entries(aggregatedData).forEach(([key, value]) => {
+        dataPoint[key] = value
+      })
       return dataPoint
     }
 
@@ -968,13 +1090,7 @@ export function prepareGroupedBarData(
         const geoMap = new Map<string, Map<string, number>>()
 
         // Region to countries mapping for parent geography aggregation
-        const regionToCountriesStacked: Record<string, string[]> = {
-          'North America': ['U.S.', 'Canada'],
-          'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-          'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-          'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-          'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-        }
+        const regionToCountriesStacked: Record<string, string[]> = { ...DEFAULT_REGION_TO_COUNTRIES }
 
         records.forEach(record => {
           let geography = record.geography
@@ -1070,13 +1186,7 @@ export function prepareGroupedBarData(
         } else if (viewMode === 'geography-mode') {
           // In geography mode, aggregate child geographies under their parent
           // if the parent is selected (e.g., U.S. + Canada data shown as "North America")
-          const regionToCountries: Record<string, string[]> = {
-            'North America': ['U.S.', 'Canada'],
-            'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-            'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-            'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-            'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-          }
+          const regionToCountries: Record<string, string[]> = { ...DEFAULT_REGION_TO_COUNTRIES }
 
           // Check if this record's geography should be aggregated under a parent
           let mappedGeo = record.geography
@@ -1142,23 +1252,21 @@ export function prepareLineChartData(
   const { yearRange, viewMode, aggregationLevel } = filters
   const [startYear, endYear] = yearRange
 
-  // Get selected segments for aggregation
+  // Get selected segments for aggregation (cascade + advanced, same as filterData)
   const advancedSegments = filters.advancedSegments || []
-  const selectedSegmentNames = advancedSegments
+  const fromAdvanced = advancedSegments
     .filter((seg: any) => seg.type === filters.segmentType)
     .map((seg: any) => seg.segment)
+  const fromList = filters.segments && filters.segments.length > 0 ? filters.segments : []
+  const selectedSegmentNames = Array.from(new Set([...fromAdvanced, ...fromList]))
 
-  // IMPORTANT: When user has EXPLICITLY selected segments (via Add Segment button),
-  // we should NOT apply automatic Level 2 aggregation - we want to show the sub-segments individually
+  // IMPORTANT: When user has EXPLICITLY selected segments, don't force level-2-only parents
   const hasUserSelectedSegments = selectedSegmentNames.length > 0
 
   // Determine effective aggregation level (same logic as filterData and prepareGroupedBarData)
   let effectiveAggregationLevel = aggregationLevel
   if (effectiveAggregationLevel === null || effectiveAggregationLevel === undefined) {
-    const segmentsFromSameType = advancedSegments.filter(
-      (seg: any) => seg.type === filters.segmentType
-    )
-    const hasSegmentsForCurrentType = segmentsFromSameType.length > 0
+    const hasSegmentsForCurrentType = fromAdvanced.length > 0 || (filters.segments && filters.segments.length > 0)
 
     if (!hasSegmentsForCurrentType) {
       // No segments selected for this segment type - default to Level 2 (show parent segments)
@@ -1168,6 +1276,18 @@ export function prepareLineChartData(
       // This allows showing sub-segments when a parent is selected
       effectiveAggregationLevel = null
     }
+  }
+
+  const isRegionalLinePrepare =
+    filters.segmentType === 'By Region' ||
+    filters.segmentType === 'By State' ||
+    filters.segmentType === 'By Country'
+  if (!isRegionalLinePrepare && effectiveAggregationLevel !== null && effectiveAggregationLevel >= 2) {
+    effectiveAggregationLevel = resolveDefaultAggregationLevel(
+      records,
+      filters.segmentType,
+      effectiveAggregationLevel
+    )
   }
 
   // Only apply Level 2 aggregation when user hasn't explicitly selected segments
@@ -1198,7 +1318,7 @@ export function prepareLineChartData(
 
   // Check if user explicitly selected Level 1 segments (like "By Saturation", "By Structure")
   // In this case, we want to show each selected segment as a separate line
-  const hasExplicitLevel1Selection = selectedSegmentNames.length > 0
+  const hasExplicitLevel1Selection = hasUserSelectedSegments
 
   // Transform into Recharts format for line charts
   // Line charts always aggregate data by the primary dimension
@@ -1272,23 +1392,16 @@ export function prepareLineChartData(
         }
       } else if (viewMode === 'geography-mode') {
         // Lines represent geographies (aggregate across segments)
-        // Map child geographies to their parent if parent is selected
-        const regionToCountriesLine: Record<string, string[]> = {
-          'North America': ['U.S.', 'Canada'],
-          'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-          'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-          'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-          'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-        }
+        // Series keys must match Recharts <Line dataKey={name} />. If both a region and a child
+        // country are selected, attribute country rows to the country so keys stay consistent.
+        const regionToCountriesLine: Record<string, string[]> = { ...DEFAULT_REGION_TO_COUNTRIES }
 
-        let mappedGeo = record.geography
+        const selected = new Set(filters.geographies)
 
-        // If this is Global data and non-Global geographies are selected,
-        // map Global proportionally based on "By Region" market shares
-        if (record.geography === 'Global' && !filters.geographies.includes('Global')) {
+        if (record.geography === 'Global' && !selected.has('Global')) {
           const selectedNonGlobal = filters.geographies.filter(g => g !== 'Global')
           if (selectedNonGlobal.length > 0) {
-            const globalValue = record.time_series[year] || 0
+            const globalValue = timeSeriesAt(record.time_series, year)
             const proportions = getGeographyProportions(
               byRegionRecords || [], selectedNonGlobal, year, geographyCountries
             )
@@ -1298,17 +1411,23 @@ export function prepareLineChartData(
               const currentVal = aggregated.get(geo) || 0
               aggregated.set(geo, currentVal + globalValue * share)
             })
-            return // Skip the normal aggregation below since we handled it
+            return
           }
         }
 
+        key = record.geography
         for (const [region, countries] of Object.entries(regionToCountriesLine)) {
-          if (countries.includes(record.geography) && filters.geographies.includes(region)) {
-            mappedGeo = region
+          if (countries.includes(record.geography)) {
+            if (selected.has(record.geography)) {
+              key = record.geography
+            } else if (selected.has(region)) {
+              key = region
+            } else {
+              key = record.geography
+            }
             break
           }
         }
-        key = mappedGeo
       } else if (viewMode === 'matrix') {
         // Lines represent geography-segment combinations
         key = `${record.geography}::${record.segment}`
@@ -1318,14 +1437,20 @@ export function prepareLineChartData(
       }
 
       const currentValue = aggregated.get(key) || 0
-      const recordValue = record.time_series[year] || 0
+      const recordValue = timeSeriesAt(record.time_series, year)
       aggregated.set(key, currentValue + recordValue)
     })
 
     // Add aggregated values to dataPoint
-    aggregated.forEach((value, key) => {
-      dataPoint[key] = value
+    aggregated.forEach((value, k) => {
+      dataPoint[k] = value
     })
+
+    if (viewMode === 'geography-mode' && filters.geographies.length > 0) {
+      filters.geographies.forEach((g) => {
+        if (dataPoint[g] === undefined) dataPoint[g] = 0
+      })
+    }
 
     return dataPoint
   })
@@ -1809,13 +1934,7 @@ export function prepareIntelligentMultiLevelData(
   })
 
   // Region to countries mapping for geography-mode
-  const regionToCountries: Record<string, string[]> = {
-    'North America': ['U.S.', 'Canada'],
-    'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-    'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-    'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-    'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-  }
+  const regionToCountries: Record<string, string[]> = { ...DEFAULT_REGION_TO_COUNTRIES }
 
   // Check if we need Global-to-geography mapping (for any non-Global geography selection)
   const hasNonGlobalSelection = geographies.some(g => g !== 'Global')
@@ -1850,7 +1969,13 @@ export function prepareIntelligentMultiLevelData(
     // 1. Geography names (e.g., North America, Asia Pacific) - Level 1 selections
     // 2. Country/state names (e.g., U.S., Canada, Germany) - Level 2+ selections
     if (isRegionalSegmentType && hasExplicitLevel1Selection) {
-      const regionalGeographies = ['North America', 'Europe', 'Asia Pacific', 'Latin America', 'Middle East & Africa', 'Middle East', 'Africa', 'ASEAN', 'SAARC Region', 'CIS Region', 'Global']
+      const regionalGeographies: string[] = [
+        ...MAIN_REGIONS_FOR_CHARTS,
+        'ASEAN',
+        'SAARC Region',
+        'CIS Region',
+        'Global',
+      ]
 
       // Check if selected segments are geography names or country/segment names
       const selectedAreGeographies = selectedLevel1Segments.some((seg: string) => regionalGeographies.includes(seg))

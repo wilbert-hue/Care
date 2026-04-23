@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useDashboardStore } from '@/lib/store'
+import { getGeographyDisplayLabel } from '@/lib/geography-hierarchy'
 import { BusinessTypeFilter } from './BusinessTypeFilter'
 import { X, Plus } from 'lucide-react'
 
@@ -14,7 +15,7 @@ interface SelectedSegmentItem {
 export function CompactFilterPanel() {
   const { data, filters, updateFilters } = useDashboardStore()
   const [selectedSegmentType, setSelectedSegmentType] = useState<string>(
-    filters.segmentType || (data?.dimensions?.segments ? Object.keys(data.dimensions.segments)[0] : 'By Technology')
+    filters.segmentType || (data?.dimensions?.segments ? Object.keys(data.dimensions.segments)[0] : 'By Product Format')
   )
   const [selectedSegments, setSelectedSegments] = useState<SelectedSegmentItem[]>([])
   const [currentSegmentSelection, setCurrentSegmentSelection] = useState<string>('')
@@ -280,10 +281,13 @@ export function CompactFilterPanel() {
             <option value={data.dimensions.geographies.global[0]}>{data.dimensions.geographies.global[0]}</option>
           )}
           {data.dimensions.geographies.regions.map(region => (
-            <optgroup key={region} label={region}>
-              <option value={region}>{region}</option>
+            <optgroup key={region} label={getGeographyDisplayLabel(region)}>
+              <option value={region}>{getGeographyDisplayLabel(region)}</option>
               {data.dimensions.geographies.countries[region]?.map(country => (
-                <option key={country} value={country}>  {country}</option>
+                <option key={country} value={country}>
+                  {' '}
+                  {getGeographyDisplayLabel(country)}
+                </option>
               ))}
             </optgroup>
           ))}
@@ -308,7 +312,7 @@ export function CompactFilterPanel() {
                 key={geo}
                 className="inline-flex items-center px-1.5 py-0.5 text-xs bg-blue-100 text-blue-800 rounded"
               >
-                {geo}
+                {getGeographyDisplayLabel(geo)}
                 <X 
                   className="h-2.5 w-2.5 ml-1 cursor-pointer hover:text-blue-900"
                   onClick={() => {

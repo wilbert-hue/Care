@@ -18,7 +18,7 @@ interface SelectedSegmentItem {
 export function EnhancedFilterPanel() {
   const { data, filters, updateFilters } = useDashboardStore()
   const [selectedSegmentType, setSelectedSegmentType] = useState<string>(
-    filters.segmentType || (data?.dimensions?.segments ? Object.keys(data.dimensions.segments)[0] : 'By Technology')
+    filters.segmentType || (data?.dimensions?.segments ? Object.keys(data.dimensions.segments)[0] : 'By Product Format')
   )
   const [selectedSegments, setSelectedSegments] = useState<SelectedSegmentItem[]>([])
   const [currentSegmentSelection, setCurrentSegmentSelection] = useState<string>('')
@@ -245,6 +245,24 @@ export function EnhancedFilterPanel() {
     updateFilters({ geographies: [] })
   }
 
+  // By Product Format: offer only top-level families (Toothpaste, Mouthwash), not leaf formats
+  const productFormatLevel1Keys =
+    selectedSegmentType === 'By Product Format' &&
+    !hasB2BSegmentation &&
+    Object.keys(hierarchy).length > 0
+      ? Object.keys(hierarchy)
+          .filter((k) => (hierarchy[k] || []).length > 0)
+          .sort((a, b) => {
+            const order = ['Toothpaste', 'Mouthwash']
+            const ia = order.indexOf(a)
+            const ib = order.indexOf(b)
+            if (ia === -1 && ib === -1) return a.localeCompare(b)
+            if (ia === -1) return 1
+            if (ib === -1) return -1
+            return ia - ib
+          })
+      : []
+
   if (!data) return null
 
   // Get all segment types
@@ -390,7 +408,30 @@ export function EnhancedFilterPanel() {
           <label className="block text-xs text-black mb-1">
             Step 2: Select Segment from {selectedSegmentType}
           </label>
-          {Object.keys(hierarchy).length === 0 && availableSegments.length === 0 ? (
+          {productFormatLevel1Keys.length > 0 ? (
+            <>
+              <select
+                value={currentSegmentSelection}
+                onChange={(e) => setCurrentSegmentSelection(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md mb-2 text-black"
+              >
+                <option value="">Select Toothpaste or Mouthwash...</option>
+                {productFormatLevel1Keys.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={handleAddSegment}
+                disabled={!currentSegmentSelection}
+                className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add Selected Segment</span>
+              </button>
+            </>
+          ) : Object.keys(hierarchy).length === 0 && availableSegments.length === 0 ? (
             <div className="w-full px-3 py-2 border border-yellow-300 rounded-md mb-2 bg-yellow-50 text-yellow-800 text-sm">
               ⚠️ No segments available for this segment type. Please check your data structure.
             </div>

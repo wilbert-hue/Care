@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { FilterState, ComparisonData } from './types'
 import type { ChartGroupId } from './chart-groups'
 import { DEFAULT_CHART_GROUP } from './chart-groups'
+import { getFirstLevelSegments } from './preset-utils'
 
 interface DashboardStore {
   data: ComparisonData | null
@@ -87,14 +88,14 @@ function getDefaultFilters(data: ComparisonData | null): FilterState {
   const startYear = data.metadata.start_year
   const baseYear = data.metadata.base_year
   const forecastYear = data.metadata.forecast_year
-  
+
   // Get first geography for default view
   const firstGeography = data.dimensions.geographies.all_geographies?.[0] || ''
-  
-  // Get first few segments from the first segment type (for default view)
-  const segmentDimension = data.dimensions.segments[firstSegmentType]
-  const firstSegments = segmentDimension?.items?.slice(0, 3) || []
-  
+
+  // Prefer true first-level hierarchy nodes (e.g. Toothpaste, Mouthwash), not arbitrary item[] order
+  const firstLevel = getFirstLevelSegments(data, firstSegmentType)
+  const firstSegments = firstLevel.slice(0, 3)
+
   // Set default business type only if B2B/B2C exists
   let defaultBusinessType: 'B2B' | 'B2C' | undefined = undefined
   if (hasB2BSegmentation(data, firstSegmentType)) {

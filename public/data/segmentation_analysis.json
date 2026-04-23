@@ -1,28 +1,56 @@
 {
   "Global": {
-    "By Type": {
-      "Sub-Normothermic Perfusion (20–34°C)": {},
-      "Warm or Normothermic Perfusion (35–37°C)": {}
+    "By Product Format": {
+      "Toothpaste": {
+        "Paste/Cream Toothpaste": {},
+        "Gel Toothpaste": {},
+        "Toothpowder / Powder-to-Paste Dentifrice": {},
+        "Toothpaste Tablets / Solid Dentifrice": {},
+        "Prescription / Professional-use Toothpaste": {}
+      },
+      "Mouthwash": {
+        "Ready-to-Use Mouthwash / Oral Rinse": {},
+        "Concentrated Mouthwash / Dilution-based Rinse": {},
+        "Mouthwash Tablets / Dissolvable Rinse Formats": {},
+        "Prescription / Professional-use Mouthwash": {}
+      }
     },
-    "By Organ Type": {
-      "Liver": {},
-      "Heart": {},
-      "Lung": {},
-      "Kidney": {},
-      "Others (Pancreas, Small bowel / Intestine, Composite Tissues / Limb Perfusion (emerging use cases))": {}
+    "By Primary Benefit Positioning": {
+      "Daily Preventive Care": {},
+      "Cosmetic Oral Care": {},
+      "Therapeutic / Condition-Specific Oral Care": {},
+      "Natural / Clean-Label Oral Care": {},
+      "Pediatric Oral Care": {},
+      "Specialized Lifestyle / Niche Oral Care": {}
     },
-    "Application / Use Case": {
-      "Organ Preservation": {},
-      "Viability Assessment": {},
-      "Physiologic Transport": {},
-      "Reconditioning Marginal Organs": {},
-      "Others (Research Use / Protocol development)": {}
+    "By Consumer Group": {
+      "Infants & Toddlers (0–3 years)": {},
+      "Children (4–12 years)": {},
+      "Teenagers (13–17 years)": {},
+      "Adults (18–64 years)": {},
+      "Seniors (65+ years)": {}
     },
-    "By End User": {
-      "Hospitals & Clinics": {},
-      "Specialty Clinic/Centers": {},
-      "Transplant Centers": {},
-      "Others (Research Institutes/Centers, Organ Procurement Organizations, etc.)": {}
+    "By Price Positioning": {
+      "Economy / Mass": {},
+      "Mid-range": {},
+      "Premium": {}
+    },
+    "By Distribution Channel": {
+      "Offline": {
+        "Hypermarkets & Supermarkets": {},
+        "Convenience Stores / General Trade": {},
+        "Pharmacies / Drugstores": {},
+        "Specialty Beauty & Personal Care Stores": {},
+        "Dental Clinics / Professional Channel": {},
+        "Direct Selling / Institutional Sales": {}
+      },
+      "Online": {
+        "Brand-owned Websites / D2C": {},
+        "E-commerce Marketplaces": {},
+        "Online Pharmacies": {},
+        "Quick Commerce / On-demand Platforms": {},
+        "Subscription / Auto-replenishment Models": {}
+      }
     },
     "By Region": {
       "North America": {
@@ -41,6 +69,7 @@
       "Asia Pacific": {
         "China": {},
         "India": {},
+        "Vietnam": {},
         "Japan": {},
         "South Korea": {},
         "ASEAN": {},
@@ -53,10 +82,14 @@
         "Mexico": {},
         "Rest of Latin America": {}
       },
-      "Middle East & Africa": {
+      "Middle East": {
         "GCC": {},
-        "South Africa": {},
-        "Rest of Middle East & Africa": {}
+        "Rest of Middle East": {}
+      },
+      "Africa": {
+        "North Africa": {},
+        "Central Africa": {},
+        "South Africa": {}
       }
     }
   }
